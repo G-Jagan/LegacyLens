@@ -37,6 +37,33 @@ public sealed class ProjectScannerTests
     }
 
     [Fact]
+    public void Scan_RecognizesLegacyMsbuildProjectAndTargetFrameworkVersion()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"LegacyLens-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Legacy.csproj"), """
+                <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+                  <PropertyGroup>
+                    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
+                  </PropertyGroup>
+                </Project>
+                """);
+
+            var project = Assert.Single(new ProjectScanner().Scan(root));
+
+            Assert.Equal("Legacy MSBuild", project.ProjectFormat);
+            Assert.Contains("v4.7.2", project.TargetFrameworks);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Scan_ThrowsForMissingDirectory()
     {
         var missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
