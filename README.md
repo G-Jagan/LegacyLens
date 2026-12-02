@@ -46,7 +46,7 @@ dotnet run --project src/LegacyLens.Cli -- --help
 
 1. Read-only by default: never modify scanned repositories.
 2. Explicit findings: distinguish observed facts from heuristic recommendations.
-3. Resilient parsing: report malformed or unsupported files without aborting the entire scan.
+3. Safe inspection: never execute scanned code; unsupported formats should be reported explicitly.
 4. No hidden network activity or telemetry.
 5. Small, composable analysis rules with focused tests.
 
