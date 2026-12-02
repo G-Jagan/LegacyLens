@@ -28,6 +28,7 @@ public sealed class ProjectScanner : IProjectScanner
 
         var targetFrameworks = Values(project, "TargetFrameworks")
             .Concat(Values(project, "TargetFramework"))
+            .Concat(Values(project, "TargetFrameworkVersion"))
             .SelectMany(value => value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
