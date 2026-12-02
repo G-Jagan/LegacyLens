@@ -1,4 +1,5 @@
 using LegacyLens.Infrastructure.Scanning;
+using Xunit;
 
 namespace LegacyLens.Tests;
 
