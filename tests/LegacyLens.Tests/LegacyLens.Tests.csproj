@@ -14,5 +14,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\LegacyLens.Core\LegacyLens.Core.csproj" />
     <ProjectReference Include="..\..\src\LegacyLens.Infrastructure\LegacyLens.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\LegacyLens.Cli\LegacyLens.Cli.csproj" />
   </ItemGroup>
 </Project>
