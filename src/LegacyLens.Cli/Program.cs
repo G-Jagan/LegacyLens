@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LegacyLens.Cli;
 using LegacyLens.Core.Abstractions;
 using LegacyLens.Core.Models;
 using LegacyLens.Infrastructure.Scanning;
@@ -23,78 +24,22 @@ if (!string.Equals(args[0], "scan", StringComparison.OrdinalIgnoreCase))
     return;
 }
 
-string? directory = null;
-var format = "text";
-var formatSpecified = false;
-
-for (var index = 1; index < args.Length; index++)
+if (!ScanCommandOptionsParser.TryParse(args.Skip(1).ToArray(), out var options, out var error))
 {
-    var argument = args[index];
-
-    if (string.Equals(argument, "--format", StringComparison.OrdinalIgnoreCase))
-    {
-        if (formatSpecified)
-        {
-            Console.Error.WriteLine("The --format option can only be specified once.");
-            PrintUsage();
-            Environment.ExitCode = 2;
-            return;
-        }
-
-        if (index + 1 >= args.Length)
-        {
-            Console.Error.WriteLine("The --format option requires a value: text or json.");
-            PrintUsage();
-            Environment.ExitCode = 2;
-            return;
-        }
-
-        format = args[++index].ToLowerInvariant();
-        if (format is not ("text" or "json"))
-        {
-            Console.Error.WriteLine($"Unsupported output format: {format}");
-            PrintUsage();
-            Environment.ExitCode = 2;
-            return;
-        }
-
-        formatSpecified = true;
-        continue;
-    }
-
-    if (argument.StartsWith("-", StringComparison.Ordinal))
-    {
-        Console.Error.WriteLine($"Unknown option: {argument}");
-        PrintUsage();
-        Environment.ExitCode = 2;
-        return;
-    }
-
-    if (directory is not null)
-    {
-        Console.Error.WriteLine($"Unexpected extra argument: {argument}");
-        PrintUsage();
-        Environment.ExitCode = 2;
-        return;
-    }
-
-    directory = argument;
-}
-
-if (string.IsNullOrWhiteSpace(directory))
-{
-    Console.Error.WriteLine("A directory to scan is required.");
+    Console.Error.WriteLine(error);
     PrintUsage();
     Environment.ExitCode = 2;
     return;
 }
 
+var scanOptions = options!;
+
 try
 {
     var scanner = host.Services.GetRequiredService<IProjectScanner>();
-    var report = scanner.Scan(directory);
+    var report = scanner.Scan(scanOptions.Directory);
 
-    if (format == "json")
+    if (scanOptions.Format == "json")
     {
         Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions
         {
@@ -103,7 +48,7 @@ try
     }
     else
     {
-        PrintTextReport(directory, report);
+        PrintTextReport(scanOptions.Directory, report);
     }
 }
 catch (Exception exception) when (
