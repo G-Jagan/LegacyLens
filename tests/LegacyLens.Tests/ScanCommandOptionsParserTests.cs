@@ -60,6 +60,6 @@ public sealed class ScanCommandOptionsParserTests
 
         Assert.False(success);
         Assert.Null(options);
-        Assert.Contains(expectedMessage, error);
+        Assert.Contains(expectedMessage, error!);
     }
 }
