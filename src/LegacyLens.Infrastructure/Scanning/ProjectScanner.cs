@@ -1,3 +1,5 @@
+using System.Security;
+using System.Xml;
 using System.Xml.Linq;
 using LegacyLens.Core.Abstractions;
 using LegacyLens.Core.Models;
@@ -6,7 +8,14 @@ namespace LegacyLens.Infrastructure.Scanning;
 
 public sealed class ProjectScanner : IProjectScanner
 {
-    public IReadOnlyList<ProjectInventory> Scan(string rootDirectory)
+    private static readonly HashSet<string> ExcludedDirectoryNames =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".git", ".vs", ".idea", "bin", "obj", "packages",
+            "node_modules", "TestResults"
+        };
+
+    public ScanReport Scan(string rootDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
 
@@ -14,10 +23,63 @@ public sealed class ProjectScanner : IProjectScanner
         if (!Directory.Exists(root))
             throw new DirectoryNotFoundException($"Directory not found: {root}");
 
-        return Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-            .Select(ParseProject)
+        var projects = new List<ProjectInventory>();
+        var diagnostics = new List<ScanDiagnostic>();
+        var pendingDirectories = new Stack<string>();
+        pendingDirectories.Push(root);
+
+        while (pendingDirectories.Count > 0)
+        {
+            var currentDirectory = pendingDirectories.Pop();
+
+            try
+            {
+                foreach (var projectPath in Directory.EnumerateFiles(
+                    currentDirectory, "*.csproj", SearchOption.TopDirectoryOnly))
+                {
+                    try
+                    {
+                        projects.Add(ParseProject(projectPath));
+                    }
+                    catch (Exception exception) when (IsProjectReadException(exception))
+                    {
+                        diagnostics.Add(new ScanDiagnostic(
+                            "PROJECT_PARSE_FAILED", exception.Message, projectPath));
+                    }
+                }
+            }
+            catch (Exception exception) when (IsFileSystemException(exception))
+            {
+                diagnostics.Add(new ScanDiagnostic(
+                    "PROJECT_ENUMERATION_FAILED", exception.Message, currentDirectory));
+            }
+
+            try
+            {
+                foreach (var childDirectory in Directory.EnumerateDirectories(
+                    currentDirectory, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (!ExcludedDirectoryNames.Contains(new DirectoryInfo(childDirectory).Name))
+                        pendingDirectories.Push(childDirectory);
+                }
+            }
+            catch (Exception exception) when (IsFileSystemException(exception))
+            {
+                diagnostics.Add(new ScanDiagnostic(
+                    "DIRECTORY_ENUMERATION_FAILED", exception.Message, currentDirectory));
+            }
+        }
+
+        var orderedProjects = projects
+            .OrderBy(project => project.ProjectPath, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+
+        var orderedDiagnostics = diagnostics
+            .OrderBy(diagnostic => diagnostic.Path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(diagnostic => diagnostic.Code, StringComparer.Ordinal)
+            .ToArray();
+
+        return new ScanReport(orderedProjects, orderedDiagnostics);
     }
 
     private static ProjectInventory ParseProject(string projectPath)
@@ -29,8 +91,10 @@ public sealed class ProjectScanner : IProjectScanner
         var targetFrameworks = Values(project, "TargetFrameworks")
             .Concat(Values(project, "TargetFramework"))
             .Concat(Values(project, "TargetFrameworkVersion"))
-            .SelectMany(value => value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .SelectMany(value => value.Split(
+                ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
         var projectDirectory = Path.GetDirectoryName(projectPath)!;
@@ -39,6 +103,8 @@ public sealed class ProjectScanner : IProjectScanner
             .Select(element => (string?)element.Attribute("Include"))
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .Select(value => Path.GetFullPath(Path.Combine(projectDirectory, value!)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
         var packageReferences = project.Descendants()
@@ -67,4 +133,20 @@ public sealed class ProjectScanner : IProjectScanner
             .Where(element => element.Name.LocalName == elementName)
             .Select(element => element.Value.Trim())
             .Where(value => value.Length > 0);
+
+    private static bool IsProjectReadException(Exception exception) =>
+        exception is XmlException
+            or InvalidDataException
+            or IOException
+            or UnauthorizedAccessException
+            or ArgumentException
+            or NotSupportedException
+            or SecurityException;
+
+    private static bool IsFileSystemException(Exception exception) =>
+        exception is IOException
+            or UnauthorizedAccessException
+            or ArgumentException
+            or NotSupportedException
+            or SecurityException;
 }
