@@ -11,7 +11,7 @@ namespace LegacyLens.Infrastructure.Assessment;
 public sealed class ModernizationAssessor : IModernizationAssessor
 {
     private static readonly Regex LegacyFrameworkPattern = new(
-        @"^(?:v[1-4]\.|net[1-4][0-9]{1,2}$)",
+        @"^(?:v[1-4]\..*|net[1-4][0-9]{1,2})$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public ModernizationAssessment Assess(
