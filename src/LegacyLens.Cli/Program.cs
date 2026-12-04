@@ -32,6 +32,7 @@ var scanOptions = options!;
 
 var builder = Host.CreateApplicationBuilder();
 builder.Services.AddSingleton<IProjectScanner, ProjectScanner>();
+builder.Services.AddSingleton<ISolutionScanner, SolutionScanner>();
 
 using var host = builder.Build();
 
@@ -39,17 +40,27 @@ try
 {
     var scanner = host.Services.GetRequiredService<IProjectScanner>();
     var report = scanner.Scan(scanOptions.Directory);
+    var solutionScanner = host.Services.GetRequiredService<ISolutionScanner>();
+    var solutionResult = solutionScanner.Scan(scanOptions.Directory, report.Projects);
+    var diagnostics = report.Diagnostics.Concat(solutionResult.Diagnostics).ToArray();
 
     if (scanOptions.Format == "json")
     {
-        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            report.Projects,
+            solutionResult.Solutions,
+            solutionResult.DependencyEdges,
+            solutionResult.CircularDependencies,
+            Diagnostics = diagnostics
+        }, new JsonSerializerOptions
         {
             WriteIndented = true
         }));
     }
     else
     {
-        PrintTextReport(scanOptions.Directory, report);
+        PrintTextReport(scanOptions.Directory, report, solutionResult, diagnostics);
     }
 }
 catch (Exception exception) when (
@@ -69,11 +80,38 @@ static void PrintUsage()
     Console.WriteLine("Usage: legacylens scan <directory> [--format <text|json>]");
 }
 
-static void PrintTextReport(string directory, ScanReport report)
+static void PrintTextReport(string directory, ScanReport report, SolutionScanResult solutionResult, IReadOnlyList<ScanDiagnostic> diagnostics)
 {
     Console.WriteLine($"LegacyLens scan: {Path.GetFullPath(directory)}");
     Console.WriteLine($"Projects discovered: {report.Projects.Count}");
-    Console.WriteLine($"Diagnostics: {report.Diagnostics.Count}");
+    Console.WriteLine($"Solutions discovered: {solutionResult.Solutions.Count}");
+    Console.WriteLine($"Project dependencies: {solutionResult.DependencyEdges.Count}");
+    Console.WriteLine($"Circular dependencies: {solutionResult.CircularDependencies.Count}");
+    Console.WriteLine($"Diagnostics: {diagnostics.Count}");
+
+    foreach (var solution in solutionResult.Solutions)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"Solution: {solution.SolutionName} ({solution.ProjectPaths.Count} projects)");
+        foreach (var projectPath in solution.ProjectPaths)
+            Console.WriteLine($"  {projectPath}");
+    }
+
+    if (solutionResult.DependencyEdges.Count > 0)
+    {
+        Console.WriteLine();
+        Console.WriteLine("Project dependency graph:");
+        foreach (var edge in solutionResult.DependencyEdges)
+            Console.WriteLine($"  {Path.GetFileNameWithoutExtension(edge.SourceProjectPath)} -> {Path.GetFileNameWithoutExtension(edge.TargetProjectPath)}");
+    }
+
+    if (solutionResult.CircularDependencies.Count > 0)
+    {
+        Console.WriteLine();
+        Console.WriteLine("Circular dependencies:");
+        foreach (var cycle in solutionResult.CircularDependencies)
+            Console.WriteLine($"  {string.Join(" -> ", cycle.Select(Path.GetFileNameWithoutExtension))}");
+    }
 
     foreach (var project in report.Projects)
     {
@@ -91,12 +129,12 @@ static void PrintTextReport(string directory, ScanReport report)
             Console.WriteLine($"  Unresolved hint paths: {string.Join(", ", project.UnresolvedHintPaths)}");
     }
 
-    if (report.Diagnostics.Count == 0)
+    if (diagnostics.Count == 0)
         return;
 
     Console.WriteLine();
     Console.WriteLine("Diagnostics:");
-    foreach (var diagnostic in report.Diagnostics)
+    foreach (var diagnostic in diagnostics)
     {
         var location = string.IsNullOrWhiteSpace(diagnostic.Path)
             ? string.Empty
