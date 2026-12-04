@@ -12,7 +12,7 @@ LegacyLens scans a directory containing .NET C# projects and builds an inventory
 
 - Discover `.csproj` files and Visual Studio `.sln` files recursively.
 - Identify SDK-style and legacy MSBuild project formats.
-- Read `TargetFramework`, `TargetFrameworks`, and legacy `TargetFrameworkVersion` values.
+- Read `TargetFramework`, `TargetFrameworks`, and legacy `TargetFrameworkVersion` values from project XML, with a fallback to the nearest ancestor `Directory.Build.props` when the project has no direct declaration.
 - Extract and deduplicate `ProjectReference` and `PackageReference` entries.
 - Map solution membership for C# projects declared in classic `.sln` files.
 - Build a project-to-project dependency graph from discovered project references.
@@ -62,7 +62,7 @@ The current assessor does **not** claim that a package is vulnerable, infer effe
 ## Known limitations
 
 - Project metadata discovery currently supports C# `.csproj` files. Solution membership parsing supports C# project entries in classic Visual Studio `.sln` files; `.slnx`, `.vbproj`, and `.fsproj` metadata are not yet supported.
-- Project files are read as XML; MSBuild is not evaluated. Conditional properties, imported targets, and MSBuild expressions may therefore not resolve to their effective build values. Unexpanded expressions in project references and hint paths are preserved separately.
+- Project files and the nearest ancestor `Directory.Build.props` are read as XML; MSBuild is not evaluated. Conditional properties, imported targets, `Directory.Build.targets`, and MSBuild expressions may therefore not resolve to their effective build values. Unexpanded expressions in project references and hint paths are preserved separately.
 - `packages.config` extraction records package IDs only; it does not resolve package installation locations or versions.
 - `HintPath` extraction records the declared, separator-normalized value; it does not verify assembly identity or compatibility.
 - The assessor reports static signals; it does not build or execute inspected projects, query package feeds, or perform vulnerability scanning.
