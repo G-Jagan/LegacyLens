@@ -8,6 +8,14 @@ namespace LegacyLens.Infrastructure.Scanning;
 
 public sealed class ProjectScanner : IProjectScanner
 {
+    // Uses the platform's conventional path comparison. This does not probe the
+    // underlying volume, so case-insensitive non-Windows volumes (for example,
+    // some macOS configurations) may not have their exact filesystem semantics.
+    private static readonly StringComparer PathComparer =
+        OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
     private static readonly HashSet<string> ExcludedDirectoryNames =
         new(StringComparer.OrdinalIgnoreCase)
         {
@@ -25,7 +33,11 @@ public sealed class ProjectScanner : IProjectScanner
 
         var projects = new List<ProjectInventory>();
         var diagnostics = new List<ScanDiagnostic>();
+        var packagesConfigCache = new Dictionary<string, string[]>(PathComparer);
+        var visitedDirectories = new HashSet<string>(PathComparer);
         var pendingDirectories = new Stack<string>();
+
+        visitedDirectories.Add(NormalizeDirectoryKey(root));
         pendingDirectories.Push(root);
 
         while (pendingDirectories.Count > 0)
@@ -39,7 +51,7 @@ public sealed class ProjectScanner : IProjectScanner
                 {
                     try
                     {
-                        projects.Add(ParseProject(projectPath));
+                        projects.Add(ParseProject(projectPath, diagnostics, packagesConfigCache));
                     }
                     catch (Exception exception) when (IsProjectReadException(exception))
                     {
@@ -59,8 +71,21 @@ public sealed class ProjectScanner : IProjectScanner
                 foreach (var childDirectory in Directory.EnumerateDirectories(
                     currentDirectory, "*", SearchOption.TopDirectoryOnly))
                 {
-                    if (!ExcludedDirectoryNames.Contains(new DirectoryInfo(childDirectory).Name))
-                        pendingDirectories.Push(childDirectory);
+                    var dirName = Path.GetFileName(childDirectory);
+                    if (ExcludedDirectoryNames.Contains(dirName))
+                        continue;
+
+                    var childKey = NormalizeDirectoryKey(childDirectory);
+                    if (!visitedDirectories.Add(childKey))
+                    {
+                        diagnostics.Add(new ScanDiagnostic(
+                            "DIRECTORY_TARGET_ALREADY_VISITED",
+                            "Skipped directory whose resolved target was already visited during traversal.",
+                            childDirectory));
+                        continue;
+                    }
+
+                    pendingDirectories.Push(childDirectory);
                 }
             }
             catch (Exception exception) when (IsFileSystemException(exception))
@@ -71,18 +96,38 @@ public sealed class ProjectScanner : IProjectScanner
         }
 
         var orderedProjects = projects
-            .OrderBy(project => project.ProjectPath, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(project => project.ProjectPath, PathComparer)
             .ToArray();
 
         var orderedDiagnostics = diagnostics
-            .OrderBy(diagnostic => diagnostic.Path, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(diagnostic => diagnostic.Path ?? string.Empty, PathComparer)
             .ThenBy(diagnostic => diagnostic.Code, StringComparer.Ordinal)
             .ToArray();
 
         return new ScanReport(orderedProjects, orderedDiagnostics);
     }
 
-    private static ProjectInventory ParseProject(string projectPath)
+    private static string NormalizeDirectoryKey(string directoryPath)
+    {
+        var fullPath = Path.GetFullPath(directoryPath);
+        try
+        {
+            var info = new DirectoryInfo(fullPath);
+            var target = info.ResolveLinkTarget(returnFinalTarget: true);
+            return target is not null
+                ? Path.GetFullPath(target.FullName)
+                : fullPath;
+        }
+        catch
+        {
+            return fullPath;
+        }
+    }
+
+    private static ProjectInventory ParseProject(
+        string projectPath,
+        List<ScanDiagnostic> diagnostics,
+        Dictionary<string, string[]> packagesConfigCache)
     {
         var document = XDocument.Load(projectPath, LoadOptions.None);
         var project = document.Root ?? throw new InvalidDataException(
@@ -98,23 +143,66 @@ public sealed class ProjectScanner : IProjectScanner
             .ToArray();
 
         var projectDirectory = Path.GetDirectoryName(projectPath)!;
-        var projectReferences = project.Descendants()
+
+        var rawProjectReferences = project.Descendants()
             .Where(element => element.Name.LocalName == "ProjectReference")
             .Select(element => (string?)element.Attribute("Include"))
             .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => Path.GetFullPath(Path.Combine(projectDirectory, value!)))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
+            .Select(value => value!.Trim())
             .ToArray();
+
+        var resolvedProjectReferences = new List<string>();
+        var unresolvedProjectReferences = new List<string>();
+
+        foreach (var rawRef in rawProjectReferences)
+        {
+            if (ContainsUnexpandedMsBuildExpression(rawRef))
+            {
+                unresolvedProjectReferences.Add(rawRef);
+                continue;
+            }
+
+            var normalizedRef = NormalizeSeparators(rawRef);
+            resolvedProjectReferences.Add(Path.GetFullPath(Path.Combine(projectDirectory, normalizedRef)));
+        }
 
         var packageReferences = project.Descendants()
             .Where(element => element.Name.LocalName == "PackageReference")
             .Select(element => (string?)element.Attribute("Include"))
             .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value!)
+            .Select(value => value!.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+
+        var rawHintPaths = project.Descendants()
+            .Where(element => element.Name.LocalName == "Reference")
+            .SelectMany(element => element.Elements()
+                .Where(child => child.Name.LocalName == "HintPath")
+                .Select(child => child.Value.Trim()))
+            .Where(path => path.Length > 0)
+            .ToArray();
+
+        var declaredHintPaths = new List<string>();
+        var unresolvedHintPaths = new List<string>();
+
+        foreach (var rawHintPath in rawHintPaths)
+        {
+            if (ContainsUnexpandedMsBuildExpression(rawHintPath))
+            {
+                unresolvedHintPaths.Add(rawHintPath);
+                continue;
+            }
+
+            declaredHintPaths.Add(NormalizeSeparators(rawHintPath));
+        }
+
+        var packagesConfigPath = Path.GetFullPath(Path.Combine(projectDirectory, "packages.config"));
+        if (!packagesConfigCache.TryGetValue(packagesConfigPath, out var packagesConfigDependencies))
+        {
+            packagesConfigDependencies = ReadPackagesConfig(packagesConfigPath, diagnostics);
+            packagesConfigCache.Add(packagesConfigPath, packagesConfigDependencies);
+        }
 
         var isSdkStyle = project.Attribute("Sdk") is not null
             || project.Descendants().Any(element => element.Name.LocalName == "Sdk");
@@ -124,9 +212,68 @@ public sealed class ProjectScanner : IProjectScanner
             Path.GetFileNameWithoutExtension(projectPath),
             isSdkStyle ? "SDK-style" : "Legacy MSBuild",
             targetFrameworks,
-            projectReferences,
-            packageReferences);
+            resolvedProjectReferences
+                .Distinct(PathComparer)
+                .OrderBy(value => value, PathComparer)
+                .ToArray(),
+            unresolvedProjectReferences
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(value => value, StringComparer.Ordinal)
+                .ToArray(),
+            packageReferences,
+            packagesConfigDependencies,
+            declaredHintPaths
+                .Distinct(PathComparer)
+                .OrderBy(value => value, PathComparer)
+                .ToArray(),
+            unresolvedHintPaths
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(value => value, StringComparer.Ordinal)
+                .ToArray());
     }
+
+    private static string[] ReadPackagesConfig(string packagesConfigPath, List<ScanDiagnostic> diagnostics)
+    {
+        if (!File.Exists(packagesConfigPath))
+            return Array.Empty<string>();
+
+        try
+        {
+            var doc = XDocument.Load(packagesConfigPath, LoadOptions.None);
+            if (doc.Root is null)
+            {
+                diagnostics.Add(new ScanDiagnostic(
+                    "PACKAGES_CONFIG_PARSE_FAILED",
+                    "packages.config has no root element.",
+                    packagesConfigPath));
+                return Array.Empty<string>();
+            }
+
+            return doc.Root.Descendants()
+                .Where(element => element.Name.LocalName == "package")
+                .Select(element => (string?)element.Attribute("id"))
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch (Exception exception) when (IsProjectReadException(exception))
+        {
+            diagnostics.Add(new ScanDiagnostic(
+                "PACKAGES_CONFIG_PARSE_FAILED",
+                exception.Message,
+                packagesConfigPath));
+            return Array.Empty<string>();
+        }
+    }
+
+    private static string NormalizeSeparators(string path) =>
+        path.Replace('\\', Path.DirectorySeparatorChar)
+            .Replace('/', Path.DirectorySeparatorChar);
+
+    private static bool ContainsUnexpandedMsBuildExpression(string value) =>
+        value.Contains("$(", StringComparison.Ordinal);
 
     private static IEnumerable<string> Values(XElement project, string elementName) =>
         project.Descendants()
