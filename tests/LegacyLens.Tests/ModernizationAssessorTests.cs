@@ -54,8 +54,12 @@ public sealed class ModernizationAssessorTests
     [Fact]
     public void Assess_ReportsCircularDependencies()
     {
-        var projectA = Path.Combine(Path.GetTempPath(), "LegacyLens-A.csproj");
-        var projectB = Path.Combine(Path.GetTempPath(), "LegacyLens-B.csproj");
+        var root = Path.Combine(Path.GetTempPath(), $"LegacyLens-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var projectA = Path.Combine(root, "A.csproj");
+        var projectB = Path.Combine(root, "B.csproj");
+        File.WriteAllText(projectA, "<Project />");
+        File.WriteAllText(projectB, "<Project />");
         var projects = new[]
         {
             CreateProject(projectA, "A", new[] { projectB }),
@@ -71,11 +75,18 @@ public sealed class ModernizationAssessorTests
             new IReadOnlyList<string>[] { new[] { projectA, projectB, projectA } },
             Array.Empty<ScanDiagnostic>());
 
-        var assessment = new ModernizationAssessor().Assess(projects, solutionResult);
+        try
+        {
+            var assessment = new ModernizationAssessor().Assess(projects, solutionResult);
 
-        var finding = Assert.Single(assessment.Findings);
-        Assert.Equal("CIRCULAR_PROJECT_DEPENDENCY", finding.RuleId);
-        Assert.Equal(FindingSeverity.Warning, finding.Severity);
+            var finding = Assert.Single(assessment.Findings);
+            Assert.Equal("CIRCULAR_PROJECT_DEPENDENCY", finding.RuleId);
+            Assert.Equal(FindingSeverity.Warning, finding.Severity);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
