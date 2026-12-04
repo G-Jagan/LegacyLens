@@ -118,7 +118,7 @@ public sealed class ProjectScanner : IProjectScanner
                 ? Path.GetFullPath(target.FullName)
                 : fullPath;
         }
-        catch
+        catch (Exception exception) when (IsFileSystemException(exception))
         {
             return fullPath;
         }
