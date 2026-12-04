@@ -6,4 +6,8 @@ public sealed record ProjectInventory(
     string ProjectFormat,
     IReadOnlyList<string> TargetFrameworks,
     IReadOnlyList<string> ProjectReferences,
-    IReadOnlyList<string> PackageReferences);
+    IReadOnlyList<string> UnresolvedProjectReferences,
+    IReadOnlyList<string> PackageReferences,
+    IReadOnlyList<string> PackagesConfigDependencies,
+    IReadOnlyList<string> DeclaredHintPaths,
+    IReadOnlyList<string> UnresolvedHintPaths);
