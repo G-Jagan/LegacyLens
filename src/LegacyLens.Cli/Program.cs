@@ -1,8 +1,10 @@
 using System.Security;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using LegacyLens.Cli;
 using LegacyLens.Core.Abstractions;
 using LegacyLens.Core.Models;
+using LegacyLens.Infrastructure.Assessment;
 using LegacyLens.Infrastructure.Scanning;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -33,6 +35,7 @@ var scanOptions = options!;
 var builder = Host.CreateApplicationBuilder();
 builder.Services.AddSingleton<IProjectScanner, ProjectScanner>();
 builder.Services.AddSingleton<ISolutionScanner, SolutionScanner>();
+builder.Services.AddSingleton<IModernizationAssessor, ModernizationAssessor>();
 
 using var host = builder.Build();
 
@@ -42,6 +45,8 @@ try
     var report = scanner.Scan(scanOptions.Directory);
     var solutionScanner = host.Services.GetRequiredService<ISolutionScanner>();
     var solutionResult = solutionScanner.Scan(scanOptions.Directory, report.Projects);
+    var assessor = host.Services.GetRequiredService<IModernizationAssessor>();
+    var assessment = assessor.Assess(report.Projects, solutionResult);
     var diagnostics = report.Diagnostics.Concat(solutionResult.Diagnostics).ToArray();
 
     if (scanOptions.Format == "json")
@@ -52,15 +57,17 @@ try
             solutionResult.Solutions,
             solutionResult.DependencyEdges,
             solutionResult.CircularDependencies,
+            Assessment = assessment,
             Diagnostics = diagnostics
         }, new JsonSerializerOptions
         {
-            WriteIndented = true
+            WriteIndented = true,
+            Converters = { new JsonStringEnumConverter() }
         }));
     }
     else
     {
-        PrintTextReport(scanOptions.Directory, report, solutionResult, diagnostics);
+        PrintTextReport(scanOptions.Directory, report, solutionResult, assessment, diagnostics);
     }
 }
 catch (Exception exception) when (
@@ -76,17 +83,23 @@ catch (Exception exception) when (
 
 static void PrintUsage()
 {
-    Console.WriteLine("LegacyLens - local .NET project inventory");
+    Console.WriteLine("LegacyLens - local .NET project inventory and modernization assessment");
     Console.WriteLine("Usage: legacylens scan <directory> [--format <text|json>]");
 }
 
-static void PrintTextReport(string directory, ScanReport report, SolutionScanResult solutionResult, IReadOnlyList<ScanDiagnostic> diagnostics)
+static void PrintTextReport(
+    string directory,
+    ScanReport report,
+    SolutionScanResult solutionResult,
+    ModernizationAssessment assessment,
+    IReadOnlyList<ScanDiagnostic> diagnostics)
 {
     Console.WriteLine($"LegacyLens scan: {Path.GetFullPath(directory)}");
     Console.WriteLine($"Projects discovered: {report.Projects.Count}");
     Console.WriteLine($"Solutions discovered: {solutionResult.Solutions.Count}");
     Console.WriteLine($"Project dependencies: {solutionResult.DependencyEdges.Count}");
     Console.WriteLine($"Circular dependencies: {solutionResult.CircularDependencies.Count}");
+    Console.WriteLine($"Modernization findings: {assessment.Findings.Count}");
     Console.WriteLine($"Diagnostics: {diagnostics.Count}");
 
     foreach (var solution in solutionResult.Solutions)
@@ -111,6 +124,21 @@ static void PrintTextReport(string directory, ScanReport report, SolutionScanRes
         Console.WriteLine("Circular dependencies:");
         foreach (var cycle in solutionResult.CircularDependencies)
             Console.WriteLine($"  {string.Join(" -> ", cycle.Select(Path.GetFileNameWithoutExtension))}");
+    }
+
+    if (assessment.Findings.Count > 0)
+    {
+        Console.WriteLine();
+        Console.WriteLine("Modernization assessment:");
+        foreach (var finding in assessment.Findings)
+        {
+            Console.WriteLine($"  [{finding.Severity}] {finding.RuleId}: {finding.Title}");
+            if (!string.IsNullOrWhiteSpace(finding.ProjectPath))
+                Console.WriteLine($"    Project: {finding.ProjectPath}");
+            Console.WriteLine($"    {finding.Description}");
+            Console.WriteLine($"    Evidence: {finding.Evidence}");
+            Console.WriteLine($"    Recommendation: {finding.Recommendation}");
+        }
     }
 
     foreach (var project in report.Projects)
