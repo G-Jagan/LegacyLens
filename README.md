@@ -2,21 +2,24 @@
 
 A local-first .NET codebase discovery and modernization assessment tool.
 
-LegacyLens scans a directory containing .NET C# projects and builds an inventory of project metadata, target frameworks, package references, and project-to-project dependencies. It is intended to help engineers understand legacy application portfolios before planning modernization work.
+LegacyLens scans a directory containing .NET C# projects and builds an inventory of project metadata, target frameworks, package references, project-to-project dependencies, and selected legacy dependency signals. It is intended to help engineers understand legacy application portfolios before planning modernization work.
 
 ## Project status
 
-**Early development.** The current milestone provides resilient, read-only discovery of C# project files, basic project metadata extraction, and terminal or JSON reporting. Deeper dependency analysis and modernization recommendations will be added incrementally.
+**Early development.** The current milestone provides resilient, read-only discovery of C# project files, static XML metadata extraction, and terminal or JSON reporting. Deeper dependency analysis and modernization recommendations will be added incrementally.
 
 ## Current capabilities
 
-- Discover .csproj files recursively.
+- Discover `.csproj` files recursively.
 - Identify SDK-style and legacy MSBuild project formats.
-- Read TargetFramework, TargetFrameworks, and legacy TargetFrameworkVersion values.
-- Extract ProjectReference and PackageReference entries.
-- Deduplicate and deterministically order discovered metadata.
-- Skip generated and dependency directories: bin, obj, packages, .git, .vs, .idea, node_modules, and TestResults.
-- Continue scanning when an individual project file cannot be parsed, recording structured diagnostics.
+- Read `TargetFramework`, `TargetFrameworks`, and legacy `TargetFrameworkVersion` values.
+- Extract and deduplicate `ProjectReference` and `PackageReference` entries.
+- Separate project-reference paths containing unexpanded MSBuild expressions rather than treating them as filesystem paths.
+- Read package IDs from a sibling legacy `packages.config` file when present.
+- Extract declared assembly `Reference` / `HintPath` values, separating paths containing unexpanded MSBuild expressions.
+- Skip generated and dependency directories: `bin`, `obj`, `packages`, `.git`, `.vs`, `.idea`, `node_modules`, and `TestResults`.
+- Avoid repeatedly traversing directories that resolve to an already-visited directory target, including supported symlink/junction cases.
+- Continue scanning when an individual project or `packages.config` file cannot be parsed, recording structured diagnostics.
 - Produce human-readable or JSON reports.
 
 ## Usage
@@ -37,14 +40,16 @@ dotnet run --project src/LegacyLens.Cli -- scan samples
 dotnet run --project src/LegacyLens.Cli -- scan samples --format json
 ~~~
 
-The JSON output contains two top-level arrays: Projects and Diagnostics. Invalid commands or arguments return exit code 2; a scan-level failure, such as a missing root directory, returns exit code 1.
+The JSON output contains two top-level arrays: `Projects` and `Diagnostics`. Invalid commands or arguments return exit code 2; a scan-level failure, such as a missing root directory, returns exit code 1.
 
 ## Known limitations
 
-- Only C# .csproj files are currently discovered; .vbproj, .fsproj, and solution files are not yet supported.
-- Legacy packages.config, assembly Reference / HintPath entries, and properties imported from Directory.Build.props are not yet analysed.
-- Project files are read as XML; MSBuild is not evaluated. Conditional properties, imported targets, and MSBuild expressions may therefore not resolve to their effective build values.
-- The scanner does not build or execute inspected projects.
+- Only C# `.csproj` files are currently discovered; `.vbproj`, `.fsproj`, and solution files are not yet supported.
+- Project files are read as XML; MSBuild is not evaluated. Conditional properties, imported targets, and MSBuild expressions may therefore not resolve to their effective build values. Unexpanded expressions in project references and hint paths are preserved separately.
+- `packages.config` extraction records package IDs only; it does not resolve package installation locations or versions.
+- `HintPath` extraction records the declared, separator-normalized value; it does not verify that the referenced assembly exists.
+- Filesystem path comparison follows a platform convention (case-insensitive on Windows and ordinal on other operating systems). It does not probe the underlying volume, so case-insensitive non-Windows volumes may differ from this convention.
+- The scanner does not build or execute inspected projects and does not modify scanned repositories.
 
 ## Architecture
 
@@ -63,12 +68,11 @@ The JSON output contains two top-level arrays: Projects and Diagnostics. Invalid
 
 ## Planned capabilities
 
-- Read packages.config and assembly HintPath dependencies.
-- Identify additional legacy project and framework signals.
 - Build a project dependency graph.
 - Emit actionable modernization findings and risk assessments.
 - Add support for additional .NET project types.
+- Improve evaluation of imported MSBuild properties and conditional metadata without executing inspected projects.
 
 ## License
 
-MIT. See LICENSE.
+MIT. See `LICENSE`.
