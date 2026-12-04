@@ -133,16 +133,28 @@ public sealed class ProjectScanner : IProjectScanner
         var project = document.Root ?? throw new InvalidDataException(
             $"Project file has no root element: {projectPath}");
 
-        var targetFrameworks = Values(project, "TargetFrameworks")
+        var projectDirectory = Path.GetDirectoryName(projectPath)!;
+
+        var declaredTargetFrameworks = Values(project, "TargetFrameworks")
             .Concat(Values(project, "TargetFramework"))
             .Concat(Values(project, "TargetFrameworkVersion"))
+            .ToArray();
+
+        // SDK-style projects commonly inherit TargetFramework from a shared
+        // Directory.Build.props file. Inspect the nearest ancestor file when
+        // the project itself has no framework declaration. This is static
+        // inspection only; conditions and imported property evaluation remain
+        // intentionally unsupported.
+        var targetFrameworkValues = declaredTargetFrameworks.Length > 0
+            ? declaredTargetFrameworks
+            : ReadDirectoryBuildTargetFrameworks(projectDirectory);
+
+        var targetFrameworks = targetFrameworkValues
             .SelectMany(value => value.Split(
                 ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-
-        var projectDirectory = Path.GetDirectoryName(projectPath)!;
 
         var rawProjectReferences = project.Descendants()
             .Where(element => element.Name.LocalName == "ProjectReference")
@@ -230,6 +242,38 @@ public sealed class ProjectScanner : IProjectScanner
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(value => value, StringComparer.Ordinal)
                 .ToArray());
+    }
+
+    private static string[] ReadDirectoryBuildTargetFrameworks(string projectDirectory)
+    {
+        var directory = new DirectoryInfo(projectDirectory);
+
+        while (directory is not null)
+        {
+            var propsPath = Path.Combine(directory.FullName, "Directory.Build.props");
+            if (File.Exists(propsPath))
+            {
+                try
+                {
+                    var document = XDocument.Load(propsPath, LoadOptions.None);
+                    if (document.Root is null)
+                        return Array.Empty<string>();
+
+                    return Values(document.Root, "TargetFrameworks")
+                        .Concat(Values(document.Root, "TargetFramework"))
+                        .Concat(Values(document.Root, "TargetFrameworkVersion"))
+                        .ToArray();
+                }
+                catch (Exception exception) when (IsProjectReadException(exception))
+                {
+                    return Array.Empty<string>();
+                }
+            }
+
+            directory = directory.Parent;
+        }
+
+        return Array.Empty<string>();
     }
 
     private static string[] ReadPackagesConfig(string packagesConfigPath, List<ScanDiagnostic> diagnostics)
