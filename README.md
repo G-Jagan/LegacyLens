@@ -10,10 +10,10 @@ LegacyLens scans a directory containing .NET C# projects and builds an inventory
 
 ## Current capabilities
 
-- Discover `.csproj` files recursively.
+- Discover `.csproj` files and Visual Studio `.sln` files recursively.
 - Identify SDK-style and legacy MSBuild project formats.
 - Read `TargetFramework`, `TargetFrameworks`, and legacy `TargetFrameworkVersion` values.
-- Extract and deduplicate `ProjectReference` and `PackageReference` entries.
+- Extract and deduplicate `ProjectReference` and `PackageReference` entries.\n- Map solution membership for C# projects declared in `.sln` files.\n- Build a project-to-project dependency graph from discovered project references.\n- Detect circular project-reference chains.
 - Separate project-reference paths containing unexpanded MSBuild expressions rather than treating them as filesystem paths.
 - Read package IDs from a sibling legacy `packages.config` file when present.
 - Extract declared assembly `Reference` / `HintPath` values, separating paths containing unexpanded MSBuild expressions.
@@ -44,7 +44,7 @@ The JSON output contains two top-level arrays: `Projects` and `Diagnostics`. Inv
 
 ## Known limitations
 
-- Only C# `.csproj` files are currently discovered; `.vbproj`, `.fsproj`, and solution files are not yet supported.
+- Project metadata discovery currently supports C# `.csproj` files. Solution membership parsing supports C# project entries in classic Visual Studio `.sln` files; `.slnx`, `.vbproj`, and `.fsproj` metadata are not yet supported.
 - Project files are read as XML; MSBuild is not evaluated. Conditional properties, imported targets, and MSBuild expressions may therefore not resolve to their effective build values. Unexpanded expressions in project references and hint paths are preserved separately.
 - `packages.config` extraction records package IDs only; it does not resolve package installation locations or versions.
 - `HintPath` extraction records the declared, separator-normalized value; it does not verify that the referenced assembly exists.
