@@ -41,6 +41,31 @@ public sealed class ProjectScannerTests
     }
 
     [Fact]
+    public void Scan_ReadsTargetFrameworkFromNearestDirectoryBuildProps()
+    {
+        var root = CreateTempDirectory();
+
+        try
+        {
+            var projectDirectory = Directory.CreateDirectory(Path.Combine(root, "src", "App")).FullName;
+            File.WriteAllText(Path.Combine(root, "Directory.Build.props"), """
+                <Project>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                </Project>
+                """);
+            WriteProject(projectDirectory, "App.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+
+            var project = Assert.Single(new ProjectScanner().Scan(root).Projects);
+
+            Assert.Equal(new[] { "net10.0" }, project.TargetFrameworks);
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
     public void Scan_RecognizesLegacyMsbuildProjectAndTargetFrameworkVersion()
     {
         var root = CreateTempDirectory();
