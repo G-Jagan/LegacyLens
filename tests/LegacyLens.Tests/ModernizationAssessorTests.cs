@@ -92,9 +92,16 @@ public sealed class ModernizationAssessorTests
     [Fact]
     public void Assess_ReportsMissingTargetFrameworkAsInformation()
     {
-        var project = CreateProject(
+        var project = new ProjectInventory(
             Path.Combine(Path.GetTempPath(), "LegacyLens-NoFramework.csproj"),
             "NoFramework",
+            "SDK-style",
+            Array.Empty<string>(),
+            Array.Empty<string>(),
+            Array.Empty<string>(),
+            Array.Empty<string>(),
+            Array.Empty<string>(),
+            Array.Empty<string>(),
             Array.Empty<string>());
 
         var assessment = new ModernizationAssessor().Assess(
